@@ -2306,7 +2306,7 @@ function SupabasePainel() {
           whiteSpace:"nowrap", pointerEvents:"none"
         }}>
           Criado por Fofissimo, analise de inteligência de dados 2026
-          <div style={{ textAlign: "center" }}>Versão 69.0.0</div>
+          <div style={{ textAlign: "center" }}>Versão 70.0.0</div>
         </div>
         <button onClick={abrir} title="Painel do Supabase" style={{
           width:42, height:32, borderRadius:"18px 18px 8px 8px",
@@ -3042,17 +3042,31 @@ function Reservas({ usuario }) {
   const [edicoes, setEdicoes] = useState([]);
   const [salvando, setSalvando] = useState(false);
   const [fichaDe, setFichaDe] = useState(null);
+  const [lidas, setLidas] = useState(new Set());
+  const notificado = (usuario.permissoes || []).includes("admin") || (usuario.usuario || "").trim().toLowerCase() === "chefe de confeitaria";
+  const naoLida = (r) => notificado && r.criado_por_id !== usuario.id && !lidas.has(r.id);
+  const marcarLida = async (r) => {
+    if (!naoLida(r)) return;
+    setLidas(p => new Set(p).add(r.id));
+    await sb.from("reservas_leituras").insert({ usuario_id: usuario.id, reserva_id: r.id });
+    window.dispatchEvent(new Event("reservas-atualizada"));
+  };
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
 
   const carregar = async () => {
     const { data, error } = await sb.from("reservas").select("*").order("criado_em", { ascending: false }).limit(300);
     if (!error) setLista(data || []);
+    if (notificado) {
+      const { data: leituras } = await sb.from("reservas_leituras").select("reserva_id").eq("usuario_id", usuario.id);
+      setLidas(new Set((leituras || []).map(l => l.reserva_id)));
+    }
     setCarregando(false);
   };
   useEffect(() => { carregar(); }, []);
 
   const abrirNova = () => { setF(RESERVA_VAZIA); setEdicoes([]); setAberta("nova"); };
   const abrirExistente = async (r) => {
+    marcarLida(r);
     const valores = {};
     RESERVA_CAMPOS.forEach(([k]) => { valores[k] = r[k] || ""; });
     setF(valores);
@@ -3108,11 +3122,11 @@ function Reservas({ usuario }) {
               <div style={{ fontSize: 11, fontWeight: 800, color: ink }}>{formatarDataDeTimestamp(r.criado_em)}</div>
               <div style={{ fontSize: 10.5, color: inkSoft, wordBreak: "break-word" }}>{r.criado_por_nome}</div>
             </div>
-            <button onClick={() => abrirExistente(r)} style={{ flex: 1, minWidth: 0, textAlign: "left", padding: "10px 11px", border: `1.5px solid ${line}`, borderRadius: 10, background: card, color: ink, fontFamily: sans, cursor: "pointer" }}>
-              <div style={{ fontSize: 12.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.finalizada && <span style={{ color: "#1F9D45", marginRight: 4 }}>✓</span>}{r.cliente || "Sem cliente"}</div>
+            <button onClick={() => abrirExistente(r)} style={{ position: "relative", flex: 1, minWidth: 0, textAlign: "left", padding: "10px 11px", border: `1.5px solid ${line}`, borderRadius: 10, background: card, color: ink, fontFamily: sans, cursor: "pointer" }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{naoLida(r) && <span style={{ position: "absolute", top: -5, right: -5, width: 12, height: 12, borderRadius: "50%", background: "#E53935", border: "2px solid #fff", boxSizing: "border-box" }} />}{r.finalizada && <span style={{ color: "#1F9D45", marginRight: 4 }}>✓</span>}{r.cliente || "Sem cliente"}</div>
               <div style={{ fontSize: 10.5, color: inkSoft }}>{r.numero_pedido ? `Pedido nº ${r.numero_pedido}` : "Sem nº de pedido"}</div>
             </button>
-            <button onClick={() => setFichaDe(r)} style={{ width: 60, flexShrink: 0, padding: "8px 4px", border: "none", borderRadius: 10, background: "#0A84FF", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", boxShadow: "0 0 10px rgba(10,132,255,0.6)" }}>
+            <button onClick={() => { marcarLida(r); setFichaDe(r); }} style={{ width: 60, flexShrink: 0, padding: "8px 4px", border: "none", borderRadius: 10, background: "#0A84FF", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", boxShadow: "0 0 10px rgba(10,132,255,0.6)" }}>
               Ficha resposta
             </button>
           </div>
@@ -3281,6 +3295,21 @@ function App() {
     return () => { ativo = false; clearInterval(timer); window.removeEventListener("comunicacao-atualizada", atualizar); };
   }, [usuario?.id]);
 
+  const [resNaoLidas, setResNaoLidas] = useState(0);
+
+  useEffect(() => {
+    if (!usuario) { setResNaoLidas(0); return; }
+    let ativo = true;
+    const atualizar = async () => {
+      const { data, error } = await sb.rpc("reservas_nao_lidas");
+      if (ativo && !error) setResNaoLidas(Number(data) || 0);
+    };
+    atualizar();
+    const timer = setInterval(atualizar, 30000);
+    window.addEventListener("reservas-atualizada", atualizar);
+    return () => { ativo = false; clearInterval(timer); window.removeEventListener("reservas-atualizada", atualizar); };
+  }, [usuario?.id]);
+
   if (carregandoSessao) {
     return (
       <div style={{minHeight:"100vh",background:bgStripes,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:sans,color:inkSoft}}>
@@ -3318,6 +3347,7 @@ function App() {
               }} style={{position:"relative",border:t.id==="reservas"?(tab===t.id?"1.5px solid #5A341C":"1.5px solid #E8A33D"):(tab===t.id?"1px solid #5A341C":(t.id==="comunicacao"?"1.5px solid #7A4A22":`1.5px solid ${line}`)),borderRadius:14,padding:"12px 4px",cursor:"pointer",aspectRatio:"1 / 1",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:5,background:t.id==="reservas"?(tab===t.id?"#FFC47A":"#FFD9A8"):(tab===t.id?"linear-gradient(135deg,#5A341C,#7A4A22)":(t.id==="comunicacao"?"#8B5A2B":card)),color:t.id==="reservas"?"#5A341C":((tab===t.id||t.id==="comunicacao")?"#fff":accent),boxShadow:tab===t.id?"0 4px 10px rgba(90,52,28,0.45)":"0 1px 3px rgba(59,42,30,0.08)"}}>
                 <Icon name={t.icone} size={18} color={t.id==="reservas"?"#5A341C":((tab===t.id||t.id==="comunicacao")?"#fff":accent)} />
                 <span style={{fontFamily:sansArredondado,fontWeight:800,fontSize:13.5,lineHeight:1.2,textAlign:"center"}}>{t.label}</span>
+                {t.id==="reservas" && resNaoLidas>0 && <span style={{position:"absolute",top:6,right:6,width:12,height:12,borderRadius:"50%",background:"#E53935",border:"2px solid #fff",boxSizing:"border-box"}} />}
                 {t.id==="comunicacao" && comNaoLidas>0 && <span style={{position:"absolute",top:6,right:6,width:12,height:12,borderRadius:"50%",background:"#E53935",border:"2px solid #fff",boxSizing:"border-box"}} />}
               </button>)}
             </div>
