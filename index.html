@@ -2306,7 +2306,7 @@ function SupabasePainel() {
           whiteSpace:"nowrap", pointerEvents:"none"
         }}>
           Criado por Fofissimo, analise de inteligência de dados 2026
-          <div style={{ textAlign: "center" }}>Versão 67.0.0</div>
+          <div style={{ textAlign: "center" }}>Versão 68.0.0</div>
         </div>
         <button onClick={abrir} title="Painel do Supabase" style={{
           width:42, height:32, borderRadius:"18px 18px 8px 8px",
@@ -2896,33 +2896,108 @@ function ReservaOpcoes({ valor, opcoes, onChange }) {
   );
 }
 
+const RESERVA_CAMPOS = [
+  ["numero_pedido", "Número pedido"], ["cliente", "Cliente"], ["telefone", "Telefone"],
+  ["data", "Data"], ["horario", "Horário"], ["produto", "Especificações do produto"],
+  ["personalizacao", "Personalização"], ["embalagem", "Especificações da embalagem"],
+  ["tag", "Tag"], ["cartao", "Cartão"], ["pagamento", "Pagamento"]
+];
+const RESERVA_VAZIA = {
+  numero_pedido: "", cliente: "", telefone: "", data: "", horario: "",
+  produto: "", personalizacao: "", embalagem: "", tag: "", cartao: "", pagamento: ""
+};
+
 function Reservas({ usuario }) {
-  const [criando, setCriando] = useState(false);
-  const [f, setF] = useState({
-    cliente: "", telefone: "", data: "", horario: "",
-    produto: "", personalizacao: "", embalagem: "",
-    tag: "", cartao: "", pagamento: ""
-  });
+  const [lista, setLista] = useState([]);
+  const [carregando, setCarregando] = useState(true);
+  const [aberta, setAberta] = useState(null); // null = lista | "nova" | reserva existente
+  const [f, setF] = useState(RESERVA_VAZIA);
+  const [edicoes, setEdicoes] = useState([]);
+  const [salvando, setSalvando] = useState(false);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
 
-  if (!criando) {
+  const carregar = async () => {
+    const { data, error } = await sb.from("reservas").select("*").order("criado_em", { ascending: false }).limit(300);
+    if (!error) setLista(data || []);
+    setCarregando(false);
+  };
+  useEffect(() => { carregar(); }, []);
+
+  const abrirNova = () => { setF(RESERVA_VAZIA); setEdicoes([]); setAberta("nova"); };
+  const abrirExistente = async (r) => {
+    const valores = {};
+    RESERVA_CAMPOS.forEach(([k]) => { valores[k] = r[k] || ""; });
+    setF(valores);
+    setEdicoes([]);
+    setAberta(r);
+    const { data } = await sb.from("reservas_edicoes").select("*").eq("reserva_id", r.id).order("criado_em", { ascending: false });
+    setEdicoes(data || []);
+  };
+
+  const gravar = async () => {
+    if (!f.cliente.trim()) { alert("Preencha o nome do cliente."); return; }
+    setSalvando(true);
+    const valores = { ...f, data: f.data || null };
+    if (aberta === "nova") {
+      const { error } = await sb.from("reservas").insert({
+        ...valores, criado_por_id: usuario.id, criado_por_nome: usuario.nome
+      });
+      setSalvando(false);
+      if (error) { alert("Não foi possível gravar a reserva. Tente novamente."); return; }
+    } else {
+      const alterados = RESERVA_CAMPOS.filter(([k]) => (aberta[k] || "") !== (f[k] || "")).map(([, rotulo]) => rotulo);
+      if (alterados.length === 0) { setSalvando(false); setAberta(null); return; }
+      const { error } = await sb.from("reservas").update({ ...valores, atualizado_em: new Date().toISOString() }).eq("id", aberta.id);
+      if (error) { setSalvando(false); alert("Não foi possível gravar as alterações. Tente novamente."); return; }
+      await sb.from("reservas_edicoes").insert({
+        reserva_id: aberta.id, usuario_id: usuario.id, usuario_nome: usuario.nome, campos: alterados.join(", ")
+      });
+      setSalvando(false);
+    }
+    await carregar();
+    setAberta(null);
+  };
+
+  if (aberta === null) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 16, overflowY: "auto", flex: 1 }}>
         <div style={{ fontFamily: sansArredondado, fontWeight: 800, fontSize: 18, color: ink, textAlign: "center", marginBottom: 4 }}>Reservas</div>
-        <button onClick={() => setCriando(true)} style={{ width: "100%", padding: "12px", border: "none", borderRadius: 9, background: accent, color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 14, cursor: "pointer" }}>
+        <button onClick={abrirNova} style={{ width: "100%", padding: "12px", border: "none", borderRadius: 9, background: accent, color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 14, cursor: "pointer" }}>
           Criar Reserva
         </button>
+        {carregando && <div style={{ fontFamily: sans, fontSize: 12, color: inkSoft, textAlign: "center" }}>Carregando...</div>}
+        {!carregando && lista.length === 0 && (
+          <div style={{ fontFamily: sans, fontSize: 12, color: inkSoft, textAlign: "center" }}>Nenhuma reserva gravada ainda.</div>
+        )}
+        {lista.map(r => (
+          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ width: 78, flexShrink: 0, fontFamily: sans, lineHeight: 1.25 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: ink }}>{formatarDataDeTimestamp(r.criado_em)}</div>
+              <div style={{ fontSize: 10.5, color: inkSoft, wordBreak: "break-word" }}>{r.criado_por_nome}</div>
+            </div>
+            <button onClick={() => abrirExistente(r)} style={{ flex: 1, minWidth: 0, textAlign: "left", padding: "10px 11px", border: `1.5px solid ${line}`, borderRadius: 10, background: card, color: ink, fontFamily: sans, cursor: "pointer" }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.cliente || "Sem cliente"}</div>
+              <div style={{ fontSize: 10.5, color: inkSoft }}>{r.numero_pedido ? `Pedido nº ${r.numero_pedido}` : "Sem nº de pedido"}</div>
+            </button>
+          </div>
+        ))}
       </div>
     );
   }
 
+  const nova = aberta === "nova";
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 13, padding: 16, overflowY: "auto", flex: 1 }}>
-      <div style={{ fontFamily: sansArredondado, fontWeight: 800, fontSize: 18, color: ink, textAlign: "center" }}>Nova reserva</div>
+      <div style={{ fontFamily: sansArredondado, fontWeight: 800, fontSize: 18, color: ink, textAlign: "center" }}>{nova ? "Nova reserva" : "Reserva"}</div>
 
       <div>
         <label style={resLabel}>Responsável</label>
-        <input value={usuario.nome} readOnly disabled style={{ ...resInput, background: accentSoft, color: inkSoft, cursor: "not-allowed" }} />
+        <input value={nova ? usuario.nome : aberta.criado_por_nome} readOnly disabled style={{ ...resInput, background: accentSoft, color: inkSoft, cursor: "not-allowed" }} />
+      </div>
+
+      <div>
+        <label style={resLabel}>Número pedido</label>
+        <input inputMode="numeric" value={f.numero_pedido} onChange={e => set("numero_pedido", e.target.value.replace(/\D/g, ""))} placeholder="Número do pedido" style={resInput} />
       </div>
 
       <div>
@@ -2975,9 +3050,31 @@ function Reservas({ usuario }) {
         <ReservaOpcoes valor={f.pagamento} opcoes={["Transferência bancária", "Cartão Digitado"]} onChange={v => set("pagamento", v)} />
       </div>
 
-      <button onClick={() => setCriando(false)} style={{ border: `1px solid ${line}`, borderRadius: 9, background: card, color: accent, padding: "10px", fontFamily: sans, fontSize: 12, fontWeight: 800, cursor: "pointer" }}>
+      <button onClick={gravar} disabled={salvando} style={{ width: "100%", padding: "12px", border: "none", borderRadius: 9, background: accent, color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 14, cursor: "pointer", opacity: salvando ? 0.6 : 1 }}>
+        {salvando ? "Gravando..." : (nova ? "Gravar reserva" : "Gravar alterações")}
+      </button>
+
+      <button onClick={() => setAberta(null)} style={{ border: `1px solid ${line}`, borderRadius: 9, background: card, color: accent, padding: "10px", fontFamily: sans, fontSize: 12, fontWeight: 800, cursor: "pointer" }}>
         Voltar
       </button>
+
+      {!nova && (
+        <div style={{ borderTop: `1px solid ${line}`, paddingTop: 12 }}>
+          <div style={{ fontFamily: sans, fontSize: 12, fontWeight: 800, color: ink, marginBottom: 8 }}>Histórico de edições</div>
+          {edicoes.length === 0 && (
+            <div style={{ fontFamily: sans, fontSize: 11.5, color: inkSoft, marginBottom: 6 }}>Nenhuma edição feita.</div>
+          )}
+          {edicoes.map(e => (
+            <div key={e.id} style={{ fontFamily: sans, fontSize: 11.5, color: ink, marginBottom: 6, lineHeight: 1.35 }}>
+              <b>{formatarDataHora(e.criado_em)}</b> · {e.usuario_nome}
+              <div style={{ color: inkSoft }}>Alterou: {e.campos}</div>
+            </div>
+          ))}
+          <div style={{ fontFamily: sans, fontSize: 11, color: inkSoft }}>
+            Criada em {formatarDataHora(aberta.criado_em)} por {aberta.criado_por_nome}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
