@@ -3224,14 +3224,16 @@ function Reservas({ usuario }) {
               <div style={{ fontSize: 12.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{naoLida(r) && <span style={{ position: "absolute", top: -5, right: -5, width: 12, height: 12, borderRadius: "50%", background: "#E53935", border: "2px solid #fff", boxSizing: "border-box" }} />}{r.finalizada && <span style={{ color: "#1F9D45", marginRight: 4 }}>✓</span>}{r.cliente || "Sem cliente"}</div>
               <div style={{ fontSize: 10.5, color: inkSoft }}>{r.numero_pedido ? `Pedido nº ${r.numero_pedido}` : "Sem nº de pedido"}</div>
             </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 5, width: 60, flexShrink: 0 }}>
             <button onClick={() => { marcarLida(r); setFichaDe(r); }} style={{ width: 60, flexShrink: 0, padding: "8px 4px", border: "none", borderRadius: 10, background: "#0A84FF", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", boxShadow: "0 0 10px rgba(10,132,255,0.6)" }}>
               Ficha resposta
             </button>
             {r.finalizada && (
-              <button onClick={() => baixarPdf(r)} disabled={pdfId === r.id} title="Baixar PDF da reserva e da ficha resposta" style={{ width: 40, flexShrink: 0, padding: "8px 2px", border: "none", borderRadius: 10, background: "#1F9D45", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", opacity: pdfId === r.id ? 0.6 : 1 }}>
+              <button onClick={() => baixarPdf(r)} disabled={pdfId === r.id} title="Baixar PDF da reserva e da ficha resposta" style={{ width: 60, flexShrink: 0, padding: "8px 2px", border: "none", borderRadius: 10, background: "#1F9D45", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", opacity: pdfId === r.id ? 0.6 : 1 }}>
                 {pdfId === r.id ? "..." : "PDF"}
               </button>
             )}
+            </div>
           </div>
         ))}
       </div>
