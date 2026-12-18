@@ -9,6 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -2306,7 +2307,7 @@ function SupabasePainel() {
           whiteSpace:"nowrap", pointerEvents:"none"
         }}>
           Criado por Fofissimo, analise de inteligência de dados 2026
-          <div style={{ textAlign: "center" }}>Versão 70.0.0</div>
+          <div style={{ textAlign: "center" }}>Versão 71.0.0</div>
         </div>
         <button onClick={abrir} title="Painel do Supabase" style={{
           width:42, height:32, borderRadius:"18px 18px 8px 8px",
@@ -2836,7 +2837,7 @@ function ReservaRelogio({ valor, onChange }) {
   const [hh, mm] = (valor || "").split(":");
   const [parte, setParte] = useState("h");
   const horas = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
-  const minutos = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
+  const minutos = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
   const escolher = (v) => {
     if (parte === "h") { onChange(`${v}:${mm || "00"}`); setParte("m"); }
     else onChange(`${hh || "00"}:${v}`);
@@ -2898,7 +2899,7 @@ function ReservaOpcoes({ valor, opcoes, onChange }) {
 
 const RESERVA_CAMPOS = [
   ["numero_pedido", "Número pedido"], ["cliente", "Cliente"], ["telefone", "Telefone"],
-  ["data", "Data"], ["horario", "Horário"], ["produto", "Especificações do produto"],
+  ["data", "Data de entrega"], ["horario", "Horário de entrega"], ["produto", "Especificações do produto"],
   ["personalizacao", "Personalização"], ["embalagem", "Especificações da embalagem"],
   ["tag", "Tag"], ["cartao", "Cartão"], ["pagamento", "Pagamento"]
 ];
@@ -2916,7 +2917,7 @@ function ReservaFicha({ reserva, usuario, onVoltar, onSalvou }) {
   const [transporte, setTransporte] = useState("");
   const [salvando, setSalvando] = useState(false);
   const fileRef = useRef(null);
-  const podePreencher = (usuario.permissoes || []).includes("admin") || (usuario.usuario || "").trim().toLowerCase() === "chefe de confeitaria";
+  const podePreencher = (usuario.permissoes || []).includes("admin") || ["chefe de confeitaria", "gerente de produção"].includes((usuario.usuario || "").trim().toLowerCase());
   const somenteLeitura = !!ficha || !!reserva.finalizada;
   const bloqueado = somenteLeitura || !podePreencher;
 
@@ -2960,9 +2961,15 @@ function ReservaFicha({ reserva, usuario, onVoltar, onSalvou }) {
   };
 
   const campoBloqueado = { ...resInput, ...(bloqueado ? { background: accentSoft, color: inkSoft } : {}) };
+  const diasRestantes = ficha ? Math.max(0, Math.ceil((new Date(ficha.criado_em).getTime() + 7 * 86400000 - Date.now()) / 86400000)) : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 13, padding: 16, overflowY: "auto", flex: 1 }}>
+      {diasRestantes !== null && (
+        <div style={{ background: "#FFF1E0", border: "1px solid #E8A33D", borderRadius: 9, padding: "8px 11px", fontFamily: sans, fontSize: 11.5, fontWeight: 700, color: "#5A341C", textAlign: "center" }}>
+          {diasRestantes === 0 ? "Exclusão automática: hoje" : `Exclusão automática em ${diasRestantes} ${diasRestantes === 1 ? "dia" : "dias"}`}
+        </div>
+      )}
       <div style={{ fontFamily: sansArredondado, fontWeight: 800, fontSize: 18, color: ink, textAlign: "center" }}>Ficha resposta</div>
       <div style={{ fontFamily: sans, fontSize: 11.5, color: inkSoft, textAlign: "center", marginTop: -8 }}>
         {reserva.numero_pedido ? `Pedido nº ${reserva.numero_pedido} · ` : ""}{reserva.cliente || "Sem cliente"}
@@ -3034,6 +3041,89 @@ function ReservaFicha({ reserva, usuario, onVoltar, onSalvou }) {
   );
 }
 
+function carregarImagemParaPdf(src) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth; c.height = im.naturalHeight;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(im, 0, 0);
+        resolve({ data: c.toDataURL("image/jpeg", 0.88), w: c.width, h: c.height });
+      } catch (e) { resolve(null); }
+    };
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
+}
+
+async function gerarPdfReserva(r) {
+  const { data: ficha } = await sb.from("reservas_fichas").select("*").eq("reserva_id", r.id).maybeSingle();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = 210, H = 297, M = 16, LW = W - 2 * M;
+  let y = M;
+  const nova = (h) => { if (y + h > H - M) { doc.addPage(); y = M; } };
+  const titulo = (t) => {
+    nova(14);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.setTextColor(90, 52, 28);
+    doc.text(t, M, y); y += 3;
+    doc.setDrawColor(232, 163, 61); doc.setLineWidth(0.5); doc.line(M, y, W - M, y); y += 7;
+  };
+  const campo = (rotulo, valor) => {
+    nova(12);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(9.5); doc.setTextColor(122, 74, 34);
+    doc.text(rotulo, M, y); y += 4.5;
+    doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); doc.setTextColor(40, 30, 24);
+    const linhas = doc.splitTextToSize(String(valor || "-"), LW);
+    linhas.forEach((ln) => { nova(5); doc.text(ln, M, y); y += 5; });
+    y += 2.5;
+  };
+
+  doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.setTextColor(90, 52, 28);
+  doc.text("Estoque Fofíssimo - Reserva", M, y); y += 7;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(122, 74, 34);
+  doc.text(`${r.numero_pedido ? `Pedido nº ${r.numero_pedido} - ` : ""}${r.cliente || "Sem cliente"}`, M, y); y += 10;
+
+  titulo("Reserva");
+  campo("Responsável", r.criado_por_nome);
+  campo("Criada em", formatarDataHora(r.criado_em));
+  RESERVA_CAMPOS.forEach(([k, rotulo]) => {
+    campo(rotulo, k === "data" ? formatarData(r.data) : r[k]);
+  });
+
+  y += 2;
+  titulo("Ficha resposta");
+  if (ficha) {
+    campo("Data da produção", formatarData(ficha.data_producao));
+    campo("Validade", formatarData(ficha.validade));
+    campo("Transporte até o ponto de venda ou consumidor", ficha.transporte);
+    campo("Ficha gravada por", `${ficha.criado_por_nome} em ${formatarDataHora(ficha.criado_em)}`);
+    if (ficha.foto) {
+      const img = await carregarImagemParaPdf(ficha.foto);
+      if (img) {
+        nova(12);
+        doc.setFont("helvetica", "bold"); doc.setFontSize(9.5); doc.setTextColor(122, 74, 34);
+        doc.text("Foto do produto finalizado", M, y); y += 3;
+        let w = LW, h = (img.h / img.w) * w;
+        const maxH = 120;
+        if (h > maxH) { h = maxH; w = (img.w / img.h) * h; }
+        nova(h + 4);
+        doc.addImage(img.data, "JPEG", M, y, w, h);
+        y += h + 4;
+      }
+    }
+  } else {
+    campo("Ficha", "Não preenchida");
+  }
+
+  const nomeBase = `reserva-${r.numero_pedido || String(r.id).slice(0, 6)}-${(r.cliente || "cliente")}`
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  doc.save(`${nomeBase}.pdf`);
+}
+
 function Reservas({ usuario }) {
   const [lista, setLista] = useState([]);
   const [carregando, setCarregando] = useState(true);
@@ -3042,8 +3132,16 @@ function Reservas({ usuario }) {
   const [edicoes, setEdicoes] = useState([]);
   const [salvando, setSalvando] = useState(false);
   const [fichaDe, setFichaDe] = useState(null);
+  const [pdfId, setPdfId] = useState(null);
+  const baixarPdf = async (r) => {
+    if (pdfId) return;
+    setPdfId(r.id);
+    try { await gerarPdfReserva(r); }
+    catch (err) { console.error(err); alert("Não foi possível gerar o PDF. Tente novamente."); }
+    finally { setPdfId(null); }
+  };
   const [lidas, setLidas] = useState(new Set());
-  const notificado = (usuario.permissoes || []).includes("admin") || (usuario.usuario || "").trim().toLowerCase() === "chefe de confeitaria";
+  const notificado = (usuario.permissoes || []).includes("admin") || ["chefe de confeitaria", "gerente de produção"].includes((usuario.usuario || "").trim().toLowerCase());
   const naoLida = (r) => notificado && r.criado_por_id !== usuario.id && !lidas.has(r.id);
   const marcarLida = async (r) => {
     if (!naoLida(r)) return;
@@ -3129,6 +3227,11 @@ function Reservas({ usuario }) {
             <button onClick={() => { marcarLida(r); setFichaDe(r); }} style={{ width: 60, flexShrink: 0, padding: "8px 4px", border: "none", borderRadius: 10, background: "#0A84FF", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", boxShadow: "0 0 10px rgba(10,132,255,0.6)" }}>
               Ficha resposta
             </button>
+            {r.finalizada && (
+              <button onClick={() => baixarPdf(r)} disabled={pdfId === r.id} title="Baixar PDF da reserva e da ficha resposta" style={{ width: 40, flexShrink: 0, padding: "8px 2px", border: "none", borderRadius: 10, background: "#1F9D45", color: "#fff", fontFamily: sans, fontWeight: 800, fontSize: 10.5, lineHeight: 1.15, cursor: "pointer", opacity: pdfId === r.id ? 0.6 : 1 }}>
+                {pdfId === r.id ? "..." : "PDF"}
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -3169,12 +3272,12 @@ function Reservas({ usuario }) {
       </div>
 
       <div>
-        <label style={resLabel}>Data</label>
+        <label style={resLabel}>Data de entrega</label>
         <input type="date" value={f.data} onChange={e => set("data", e.target.value)} style={resInput} />
       </div>
 
       <div>
-        <label style={resLabel}>Horário</label>
+        <label style={resLabel}>Horário de entrega</label>
         <ReservaRelogio valor={f.horario} onChange={v => set("horario", v)} />
       </div>
 
